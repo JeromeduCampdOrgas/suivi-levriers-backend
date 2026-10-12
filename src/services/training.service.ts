@@ -297,3 +297,76 @@ export async function getTrainingByIdForUser(
 
   return canAccess ? training : null;
 }
+
+export async function updateTraining(
+  trainingId: string,
+  data: CreateTrainingData,
+  userId: string,
+  roles: UserRole[]
+) {
+  validateTrainingData(data);
+
+  const existing = await prisma.training.findUnique({
+    where: { id: trainingId },
+    include: { results: true },
+  });
+
+  if (!existing) {
+    throw new Error("Entraînement introuvable.");
+  }
+
+  const existingDogIds = existing.results.map((result) => result.dogId);
+  const canAccessExisting = await canAccessTrainingDogs(
+    existingDogIds,
+    userId,
+    roles
+  );
+
+  const newDogIds = data.results.map((result) => result.dogId);
+  const canAccessNew = await canAccessTrainingDogs(newDogIds, userId, roles);
+
+  if (!canAccessExisting || !canAccessNew) {
+    throw new Error("Vous n'avez pas accès à tous les lévriers concernés.");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await tx.trainingResult.deleteMany({
+      where: { trainingId },
+    });
+
+    return tx.training.update({
+      where: { id: trainingId },
+      data: {
+        date: data.date,
+        location: data.location.trim(),
+        terrain: data.terrain.trim(),
+        type: data.type,
+        distanceMeters: data.distanceMeters,
+        weather: data.weather,
+        temperature: data.temperature ?? null,
+        notes: data.notes?.trim() || null,
+        results: {
+          create: data.results.map((result) => ({
+            dogId: result.dogId,
+            durationSeconds: result.durationSeconds,
+            motivation: result.motivation,
+            reaction: result.reaction ?? null,
+            observations: result.observations?.trim() || null,
+          })),
+        },
+      },
+      include: {
+        results: { include: { dog: true } },
+        createdBy: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            roles: true,
+          },
+        },
+      },
+    });
+  });
+}
