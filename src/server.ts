@@ -8,6 +8,8 @@ import authRoutes from "./routes/auth.routes";
 import userRoutes from "./routes/user.routes";
 
 import trainingRoutes from "./routes/training.routes";
+import trainingSessionRoutes from "./routes/trainingSession.routes";
+import trackRoutes from "./routes/track.routes";
 
 dotenv.config();
 
@@ -30,7 +32,7 @@ app.use(cookieParser());
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
-    message: "API Suivi Lévriers opérationnelle",
+    message: "API Suivi LÃ©vriers opÃ©rationnelle",
   });
 });
 
@@ -45,7 +47,10 @@ app.use("/api/dogs", dogRoutes);
 
 /*** Trainings Routes */
 app.use("/api/trainings", trainingRoutes);
+app.use("/api/training-sessions", trainingSessionRoutes);
+app.use("/api/tracks", trackRoutes);
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`API démarrée sur le port ${PORT}`);
+  console.log(`API dÃ©marrÃ©e sur le port ${PORT}`);
 });
+

@@ -5,8 +5,11 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  //url      = env("DATABASE_URL")
 }
+
+// ============================================================
+// ENUMS
+// ============================================================
 
 enum UserRole {
   ADMIN
@@ -29,6 +32,7 @@ enum DogDocumentType {
   COMPETITION
   OTHER
 }
+
 enum TrainingType {
   CYNODROME
   PVL
@@ -52,6 +56,58 @@ enum TrainingReaction {
   POOR
 }
 
+enum TrainingSessionStatus {
+  DRAFT
+  COMPLETED
+}
+
+enum TrainingRunFormat {
+  SOLO
+  GROUP
+  HANDICAP
+}
+
+enum TrainingRunStatus {
+  FINISHED
+  DNF
+  FELL
+  NOT_TIMED
+}
+
+enum ClubMemberRole {
+  ADMIN
+  MEMBER
+}
+
+enum TrackSurface {
+  GRASS
+  SAND
+  OTHER
+}
+
+enum ReferenceReliability {
+  RELIABLE
+  UNCERTAIN
+}
+
+enum ExternalDogTransferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+enum SyncOperationStatus {
+  PENDING
+  PROCESSED
+  CONFLICT
+  FAILED
+}
+
+// ============================================================
+// UTILISATEURS
+// ============================================================
+
 model User {
   id           String     @id @default(cuid())
   firstName    String
@@ -65,10 +121,38 @@ model User {
   trainedDogs Dog[] @relation("DogTrainers")
 
   clubLinks UserClub[]
+
+  // Ancien systÃ¨me
   createdTrainings Training[] @relation("TrainingCreator")
+
+  // Nouveau systÃ¨me
+  createdTrainingSessions TrainingSession[] @relation("TrainingSessionCreator")
+  cancelledTrainingSessions TrainingSession[] @relation("TrainingSessionCanceller")
+
+  removedRunResults TrainingRunResult[] @relation("RunResultRemover")
+  removedSprintResults TrainingSprintResult[] @relation("SprintResultRemover")
+  removedActivityResults TrainingActivityResult[] @relation("ActivityResultRemover")
+
+  createdExternalDogs ExternalDog[] @relation("ExternalDogCreator")
+
+  requestedTransfers ExternalDogTransfer[] @relation("TransferRequester")
+  approvedTransfers ExternalDogTransfer[] @relation("TransferApprover")
+
+  publishedReferenceVersions ReferenceTimeVersion[] @relation("ReferenceVersionPublisher")
+
+  trainingRevisions TrainingResultRevision[] @relation("TrainingRevisionActor")
+  trainingAuditLogs TrainingAuditLog[] @relation("TrainingAuditActor")
+
+  clientDevices ClientDevice[]
+  syncOperations SyncOperation[] @relation("SyncOperationUser")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+// ============================================================
+// CLUBS
+// ============================================================
 
 model Club {
   id      String  @id @default(cuid())
@@ -76,18 +160,52 @@ model Club {
   city    String?
   country String?
 
+  isActive Boolean   @default(true)
+  closedAt DateTime?
+
   userLinks UserClub[]
   dogs      Dog[]
+
+  trainingSessions TrainingSession[]
+  externalDogs ExternalDog[]
+
+  outgoingTransfers ExternalDogTransfer[] @relation("TransferSourceClub")
+  incomingTransfers ExternalDogTransfer[] @relation("TransferDestinationClub")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+model UserClub {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  clubId String
+  club   Club   @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  role ClubMemberRole @default(MEMBER)
+
+  joinedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, clubId])
+  @@index([clubId, role])
+}
+
+// ============================================================
+// CHIENS INTERNES
+// ============================================================
 
 model Dog {
   id               String    @id @default(cuid())
   name             String
   breed            String
   category         String?
+  racingCategory   String?
   coat             String?
   distinctiveMark  String?
   sex              Sex
@@ -99,9 +217,17 @@ model Dog {
   owner   User   @relation("DogOwner", fields: [ownerId], references: [id])
 
   trainers User[] @relation("DogTrainers")
-  trainingResults TrainingResult[]
+
   clubId String?
   club   Club? @relation(fields: [clubId], references: [id])
+
+  // Ancien systÃ¨me
+  trainingResults TrainingResult[]
+
+  // Nouveau systÃ¨me
+  runResults TrainingRunResult[]
+  sprintResults TrainingSprintResult[]
+  activityResults TrainingActivityResult[]
 
   documents DogDocument[]
 
@@ -126,41 +252,29 @@ model DogDocument {
   updatedAt DateTime @updatedAt
 }
 
-model UserClub {
-  id String @id @default(cuid())
+// ============================================================
+// ANCIEN SYSTÃˆME D'ENTRAÃŽNEMENT â€” CONSERVÃ‰
+// ============================================================
 
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  clubId String
-  club   Club   @relation(fields: [clubId], references: [id], onDelete: Cascade)
-
-  joinedAt DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([userId, clubId])
-}
 model Training {
   id String @id @default(cuid())
 
   date DateTime
 
   location String
-  terrain String
+  terrain  String
 
   type TrainingType
 
   distanceMeters Float
 
-  weather WeatherCondition
+  weather     WeatherCondition
   temperature Float?
 
   notes String?
 
   createdById String
-  createdBy User @relation("TrainingCreator", fields: [createdById], references: [id])
+  createdBy   User @relation("TrainingCreator", fields: [createdById], references: [id])
 
   results TrainingResult[]
 
@@ -172,10 +286,10 @@ model TrainingResult {
   id String @id @default(cuid())
 
   trainingId String
-  training Training @relation(fields: [trainingId], references: [id], onDelete: Cascade)
+  training   Training @relation(fields: [trainingId], references: [id], onDelete: Cascade)
 
   dogId String
-  dog Dog @relation(fields: [dogId], references: [id])
+  dog   Dog @relation(fields: [dogId], references: [id])
 
   durationSeconds Float
 
@@ -189,5 +303,504 @@ model TrainingResult {
   updatedAt DateTime @updatedAt
 
   @@unique([trainingId, dogId])
+}
+
+// ============================================================
+// PISTES ET DISTANCES
+// ============================================================
+
+model Track {
+  id String @id @default(uuid())
+
+  name    String
+  slug    String   @unique
+  surface TrackSurface
+
+  isActive Boolean @default(true)
+
+  distances TrackDistance[]
+  sessions  TrainingSession[]
+  referenceTimes ReferenceTime[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([name])
+}
+
+model TrackDistance {
+  id String @id @default(uuid())
+
+  trackId String
+  track   Track @relation(fields: [trackId], references: [id])
+
+  distanceMeters Int
+
+  runs TrainingRun[]
+  referenceTimes ReferenceTime[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([trackId, distanceMeters])
+}
+
+// ============================================================
+// SÃ‰ANCES V2
+// ============================================================
+
+model TrainingSession {
+  id String @id @default(uuid())
+
+  date DateTime
+  type TrainingType
+
+  location String?
+  trackId  String?
+  track    Track? @relation(fields: [trackId], references: [id])
+
+  weather     WeatherCondition?
+  temperature Float?
+  notes       String?
+
+  createdById String
+  createdBy   User @relation("TrainingSessionCreator", fields: [createdById], references: [id])
+
+  clubId String?
+  club   Club? @relation(fields: [clubId], references: [id])
+
+  status TrainingSessionStatus @default(DRAFT)
+
+  cancelledAt       DateTime?
+  cancelledById     String?
+  cancelledBy       User? @relation("TrainingSessionCanceller", fields: [cancelledById], references: [id])
+  cancellationReason String?
+
+  runs          TrainingRun[]
+  sprintSets    TrainingSprintSet[]
+  activityResults TrainingActivityResult[]
+  auditLogs     TrainingAuditLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([date])
+  @@index([clubId, date])
+  @@index([createdById, date])
+  @@index([status, date])
+}
+
+// ============================================================
+// COURSES / TOURS
+// ============================================================
+
+model TrainingRun {
+  id String @id @default(uuid())
+
+  sessionId String
+  session   TrainingSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  runNumber Int
+
+  distanceMeters Int
+
+  trackDistanceId String?
+  trackDistance   TrackDistance? @relation(fields: [trackDistanceId], references: [id])
+
+  format TrainingRunFormat @default(SOLO)
+
+  notes String?
+
+
+  archivedAt DateTime?
+  archivedById String?
+  archiveReason String?
+
+  results TrainingRunResult[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sessionId, runNumber])
+  @@index([sessionId])
+  @@index([archivedAt])
+}
+
+model TrainingRunResult {
+  id String @id @default(uuid())
+
+  runId String
+  run   TrainingRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  dogId String?
+  dog   Dog?         @relation(fields: [dogId], references: [id], onDelete: Restrict)
+
+  externalDogId String?
+  externalDog   ExternalDog? @relation(fields: [externalDogId], references: [id], onDelete: Restrict)
+
+  chronoHundredths Int?
+
+  startedAhead Boolean @default(false)
+
+  status TrainingRunStatus @default(FINISHED)
+
+  motivation Int?
+  reaction   TrainingReaction?
+
+  observations String?
+
+  racingCategorySnapshot String?
+
+  removedAt     DateTime?
+  removedById   String?
+  removedBy     User? @relation("RunResultRemover", fields: [removedById], references: [id])
+  removalReason String?
+
+  revisions TrainingResultRevision[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([runId])
+  @@index([dogId])
+  @@index([externalDogId])
+  @@index([removedAt])
+}
+
+// ============================================================
+// SPRINT : SÃ‰RIES, RÃ‰SULTATS ET RÃ‰PÃ‰TITIONS
+// ============================================================
+
+model TrainingSprintSet {
+  id String @id @default(uuid())
+
+  sessionId String
+  session   TrainingSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  setNumber Int
+
+  plannedRepetitions Int
+  distanceMeters     Int
+
+  notes String?
+
+  results TrainingSprintResult[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sessionId, setNumber])
+  @@index([sessionId])
+}
+
+model TrainingSprintResult {
+  id String @id @default(uuid())
+
+  setId String
+  set   TrainingSprintSet @relation(fields: [setId], references: [id], onDelete: Restrict)
+
+  dogId String?
+  dog   Dog?         @relation(fields: [dogId], references: [id], onDelete: Restrict)
+
+  externalDogId String?
+  externalDog   ExternalDog? @relation(fields: [externalDogId], references: [id], onDelete: Restrict)
+
+  completedRepetitions Int @default(0)
+
+  motivation   Int?
+  observations String?
+
+  repetitions TrainingSprintRepetition[]
+
+  removedAt     DateTime?
+  removedById   String?
+  removedBy     User? @relation("SprintResultRemover", fields: [removedById], references: [id])
+  removalReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([setId])
+  @@index([dogId])
+  @@index([externalDogId])
+  @@index([removedAt])
+}
+
+model TrainingSprintRepetition {
+  id String @id @default(uuid())
+
+  sprintResultId String
+  sprintResult   TrainingSprintResult @relation(fields: [sprintResultId], references: [id], onDelete: Restrict)
+
+  repetitionNumber Int
+  chronoHundredths Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sprintResultId, repetitionNumber])
+}
+
+// ============================================================
+// BIKE ET WALK
+// ============================================================
+
+model TrainingActivityResult {
+  id String @id @default(uuid())
+
+  sessionId String
+  session   TrainingSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  dogId String?
+  dog   Dog?         @relation(fields: [dogId], references: [id], onDelete: Restrict)
+
+  externalDogId String?
+  externalDog   ExternalDog? @relation(fields: [externalDogId], references: [id], onDelete: Restrict)
+
+  distanceMeters  Int?
+  durationSeconds Float?
+
+  observations String?
+
+  removedAt     DateTime?
+  removedById   String?
+  removedBy     User? @relation("ActivityResultRemover", fields: [removedById], references: [id])
+  removalReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sessionId])
+  @@index([dogId])
+  @@index([externalDogId])
+  @@index([removedAt])
+}
+
+// ============================================================
+// CHIENS EXTERNES
+// ============================================================
+
+model ExternalDog {
+  id String @id @default(uuid())
+
+  name  String
+  breed String?
+  sex   Sex?
+
+  racingCategory String?
+  ownerName      String?
+
+  createdById String
+  createdBy   User @relation("ExternalDogCreator", fields: [createdById], references: [id])
+
+  clubId String?
+  club   Club? @relation(fields: [clubId], references: [id])
+
+  isActive Boolean @default(true)
+
+  runResults      TrainingRunResult[]
+  sprintResults   TrainingSprintResult[]
+  activityResults TrainingActivityResult[]
+
+  transfers ExternalDogTransfer[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([name])
+  @@index([clubId])
+  @@index([createdById])
+}
+
+// ============================================================
+// TRANSFERT DES CHIENS EXTERNES ENTRE CLUBS
+// ============================================================
+
+model ExternalDogTransfer {
+  id String @id @default(uuid())
+
+  externalDogId String
+  externalDog   ExternalDog @relation(fields: [externalDogId], references: [id])
+
+  sourceClubId String
+  sourceClub   Club @relation("TransferSourceClub", fields: [sourceClubId], references: [id])
+
+  destinationClubId String
+  destinationClub   Club @relation("TransferDestinationClub", fields: [destinationClubId], references: [id])
+
+  requestedById String
+  requestedBy   User @relation("TransferRequester", fields: [requestedById], references: [id])
+
+  approvedById String?
+  approvedBy   User? @relation("TransferApprover", fields: [approvedById], references: [id])
+
+  status ExternalDogTransferStatus @default(PENDING)
+
+  requestedAt DateTime @default(now())
+  decidedAt   DateTime?
+  reason      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([externalDogId])
+  @@index([sourceClubId, status])
+  @@index([destinationClubId, status])
+}
+
+// ============================================================
+// RÃ‰FÃ‰RENCES CHRONOMÃ‰TRIQUES VERSIONNÃ‰ES
+// ============================================================
+
+model ReferenceTimeVersion {
+  id String @id @default(uuid())
+
+  year Int
+
+  validFrom DateTime
+  validTo   DateTime?
+
+  isPublished Boolean @default(false)
+
+  publishedAt DateTime?
+
+  publishedById String?
+  publishedBy   User? @relation("ReferenceVersionPublisher", fields: [publishedById], references: [id])
+
+  notes String?
+
+  referenceTimes ReferenceTime[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([year])
+  @@index([isPublished, validFrom, validTo])
+}
+
+model ReferenceTime {
+  id String @id @default(uuid())
+
+  versionId String
+  version   ReferenceTimeVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  trackId String
+  track   Track @relation(fields: [trackId], references: [id])
+
+  trackDistanceId String
+  trackDistance   TrackDistance @relation(fields: [trackDistanceId], references: [id])
+
+  racingCategory String
+
+  timeHundredths Int
+
+  reliability ReferenceReliability @default(RELIABLE)
+
+  notes String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([versionId, trackDistanceId, racingCategory])
+  @@index([trackId, racingCategory])
+}
+
+// ============================================================
+// HISTORIQUE DES CORRECTIONS DE RÃ‰SULTATS
+// ============================================================
+
+model TrainingResultRevision {
+  id String @id @default(uuid())
+
+  resultId String
+  result   TrainingRunResult @relation(fields: [resultId], references: [id], onDelete: Restrict)
+
+  changedById String
+  changedBy   User @relation("TrainingRevisionActor", fields: [changedById], references: [id])
+
+  beforeData Json
+  afterData  Json
+
+  reason String?
+
+  createdAt DateTime @default(now())
+
+  @@index([resultId, createdAt])
+}
+
+// ============================================================
+// JOURNAL D'AUDIT GÃ‰NÃ‰RAL
+// ============================================================
+
+model TrainingAuditLog {
+  id String @id @default(uuid())
+
+  sessionId String?
+  session   TrainingSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  entityType String
+  entityId   String
+
+  action String
+
+  actorId String
+  actor   User @relation("TrainingAuditActor", fields: [actorId], references: [id])
+
+  beforeData Json?
+  afterData  Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+}
+
+// ============================================================
+// PRÃ‰PARATION SYNCHRONISATION HORS LIGNE
+// ============================================================
+
+model ClientDevice {
+  id String @id @default(uuid())
+
+  userId String
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name       String?
+  lastSyncedAt DateTime?
+
+  syncOperations SyncOperation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model SyncOperation {
+  id String @id @default(uuid())
+
+  userId String
+  user   User @relation("SyncOperationUser", fields: [userId], references: [id])
+
+  deviceId String
+  device   ClientDevice @relation(fields: [deviceId], references: [id])
+
+  // UUID gÃ©nÃ©rÃ© cÃ´tÃ© client pour garantir l'idempotence.
+  clientOperationId String @unique
+
+  operationType String
+  payload       Json
+
+  status SyncOperationStatus @default(PENDING)
+
+  errorMessage String?
+  processedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([deviceId, createdAt])
 }
 
