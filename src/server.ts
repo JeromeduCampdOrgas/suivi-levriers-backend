@@ -1,4 +1,4 @@
-﻿import express from "express";
+import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import cookieParser from "cookie-parser";
@@ -9,6 +9,7 @@ import userRoutes from "./routes/user.routes";
 
 import trainingRoutes from "./routes/training.routes";
 import trainingSessionRoutes from "./routes/trainingSession.routes";
+import trackRoutes from "./routes/track.routes";
 
 dotenv.config();
 
@@ -47,6 +48,7 @@ app.use("/api/dogs", dogRoutes);
 /*** Trainings Routes */
 app.use("/api/trainings", trainingRoutes);
 app.use("/api/training-sessions", trainingSessionRoutes);
+app.use("/api/tracks", trackRoutes);
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`API dÃ©marrÃ©e sur le port ${PORT}`);
