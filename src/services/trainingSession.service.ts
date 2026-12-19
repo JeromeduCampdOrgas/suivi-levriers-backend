@@ -80,6 +80,35 @@ function assertCanWriteSessions(roles: UserRole[]) {
     throw new Error("acces refuse : votre role ne permet pas de modifier les seances.");
   }
 }
+async function getAccessibleDogIdsForUser(
+  dogIds: string[],
+  userId: string,
+  roles: UserRole[]
+): Promise<Set<string>> {
+  const uniqueDogIds = [...new Set(dogIds)];
+
+  if (roles.includes("ADMIN") || roles.includes("GUEST")) {
+    return new Set(uniqueDogIds);
+  }
+
+  if (uniqueDogIds.length === 0) return new Set();
+
+  const accessible = await prisma.dog.findMany({
+    where: {
+      id: { in: uniqueDogIds },
+      OR: [
+        ...(roles.includes("OWNER") ? [{ ownerId: userId }] : []),
+        ...(roles.includes("TRAINER")
+          ? [{ trainers: { some: { id: userId } } }]
+          : []),
+      ],
+    },
+    select: { id: true },
+  });
+
+  return new Set(accessible.map((dog) => dog.id));
+}
+
 async function canAccessSession(
   session: {
     createdById: string;
@@ -90,15 +119,20 @@ async function canAccessSession(
 ) {
   if (roles.includes("ADMIN") || roles.includes("GUEST")) return true;
 
-  const dogIds = session.runs.flatMap((run) =>
-    run.results
-      .map((result) => result.dogId)
-      .filter((id): id is string => id !== null)
-  );
+  const dogIds = [
+    ...new Set(
+      session.runs.flatMap((run) =>
+        run.results
+          .map((result) => result.dogId)
+          .filter((id): id is string => id !== null)
+      ),
+    ),
+  ];
 
   if (dogIds.length === 0) return session.createdById === userId;
 
-  return canAccessTrainingDogs(dogIds, userId, roles);
+  const accessibleIds = await getAccessibleDogIdsForUser(dogIds, userId, roles);
+  return accessibleIds.size > 0;
 }
 
 async function getViewableSession(
@@ -301,7 +335,8 @@ async function saveRuns(
   tx: Prisma.TransactionClient,
   sessionId: string,
   data: SessionInput,
-  userId: string
+  userId: string,
+  protectedDogIds: ReadonlySet<string>
 ) {
   const existingRuns = await tx.trainingRun.findMany({
     where: { sessionId },
@@ -385,12 +420,20 @@ async function saveRuns(
         : null;
 
     const existingRun = existingRuns.find((entry) => entry.id === run.id);
+    const hasProtectedParticipants = Boolean(
+      existingRun?.results.some(
+        (result) =>
+          result.dogId !== null &&
+          !result.removedAt &&
+          protectedDogIds.has(result.dogId)
+      )
+    );
 
     if (existingRun?.archivedAt) {
       throw new Error("Un tour archivÃƒÂ© ne peut pas ÃƒÂªtre rÃƒÂ©activÃƒÂ©.");
     }
 
-    if (existingRun) {
+    if (existingRun && !hasProtectedParticipants) {
       const before = {
         distanceMeters: existingRun.distanceMeters,
         trackDistanceId: existingRun.trackDistanceId,
@@ -416,7 +459,7 @@ async function saveRuns(
 
         await writeAudit("TrainingRun", run.id, "UPDATED", before, after);
       }
-    } else {
+    } else if (!existingRun) {
       await tx.trainingRun.create({
         data: {
           id: run.id,
@@ -443,6 +486,7 @@ async function saveRuns(
     for (const previous of previousResults) {
       if (
         previous.dogId &&
+        !protectedDogIds.has(previous.dogId) &&
         !activeDogIds.has(previous.dogId) &&
         !previous.removedAt
       ) {
@@ -554,7 +598,18 @@ async function saveRuns(
   const submittedRunIds = new Set(data.runs.map((run) => run.id));
 
   for (const existingRun of existingRuns) {
-    if (!existingRun.archivedAt && !submittedRunIds.has(existingRun.id)) {
+    const hasProtectedParticipants = existingRun.results.some(
+      (result) =>
+        result.dogId !== null &&
+        !result.removedAt &&
+        protectedDogIds.has(result.dogId)
+    );
+
+    if (
+      !existingRun.archivedAt &&
+      !submittedRunIds.has(existingRun.id) &&
+      !hasProtectedParticipants
+    ) {
       await tx.trainingRun.update({
         where: { id: existingRun.id },
         data: {
@@ -637,7 +692,7 @@ export async function createSession(
       },
     });
 
-    await saveRuns(tx, session.id, data, userId);
+    await saveRuns(tx, session.id, data, userId, new Set());
 
     return tx.trainingSession.findUniqueOrThrow({
       where: { id: session.id },
@@ -664,6 +719,21 @@ export async function updateSession(
     throw new Error("SÃƒÂ©ance introuvable ou accÃƒÂ¨s refusÃƒÂ©.");
   }
   await getAccessibleDogIds(data, userId, roles);
+
+  const allExistingDogIds = existing.runs.flatMap((run) =>
+    run.results
+      .map((result) => result.dogId)
+      .filter((id): id is string => id !== null)
+  );
+  const accessibleExistingDogIds = await getAccessibleDogIdsForUser(
+    allExistingDogIds,
+    userId,
+    roles
+  );
+  const protectedDogIds = new Set(
+    allExistingDogIds.filter((id) => !accessibleExistingDogIds.has(id))
+  );
+
   if (existing.cancelledAt) {
     throw new Error("Impossible de modifier une sÃƒÂ©ance annulÃƒÂ©e.");
   }
@@ -681,7 +751,7 @@ export async function updateSession(
       },
     });
 
-    await saveRuns(tx, sessionId, data, userId);
+    await saveRuns(tx, sessionId, data, userId, protectedDogIds);
 
     return tx.trainingSession.findUniqueOrThrow({
       where: { id: sessionId },

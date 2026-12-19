@@ -2,6 +2,7 @@
 
 const { prismaMock, txMock, canAccessTrainingDogsMock } = vi.hoisted(() => ({
   prismaMock: {
+    dog: { findMany: vi.fn() },
     trainingSession: {
       findUnique: vi.fn(),
     },
@@ -321,6 +322,108 @@ describe("TrainingSession - conservation historique", () => {
     expect(prismaMock.trainingSession.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
+
+  it("permet au TRAINER de modifier son chien sans toucher aux chiens inaccessibles", async () => {
+    const secondResult = {
+      ...existingResult,
+      id: "result-2",
+      dogId: "dog-2",
+    };
+    const collectiveRun = {
+      ...existingRun,
+      results: [existingResult, secondResult],
+    };
+    const collectiveSession = {
+      ...sessionFixture,
+      runs: [collectiveRun],
+    };
+
+    prismaMock.trainingSession.findUnique.mockResolvedValue(collectiveSession);
+    prismaMock.dog.findMany.mockResolvedValue([{ id: "dog-1" }]);
+    txMock.trainingRun.findMany.mockResolvedValue([collectiveRun]);
+    canAccessTrainingDogsMock.mockImplementation(async (ids: string[]) =>
+      ids.every((id) => id === "dog-1")
+    );
+
+    await updateSession(
+      "session-1",
+      {
+        ...sessionInput,
+        runs: [
+          {
+            id: "run-1",
+            format: "solo",
+            participants: [
+              {
+                dogId: "dog-1",
+                chronoSeconds: 36,
+                status: "finished",
+              },
+            ],
+          },
+        ],
+      },
+      "trainer-1",
+      ["TRAINER"]
+    );
+
+    expect(txMock.trainingRunResult.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "result-1" },
+        data: expect.objectContaining({ chronoHundredths: 3600 }),
+      })
+    );
+
+    expect(txMock.trainingRunResult.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "result-2" } })
+    );
+    expect(txMock.trainingAuditLog.create).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          entityId: "result-2",
+          action: "REMOVED",
+        }),
+      })
+    );
+  });
+
+  it("ne archive pas un tour omis qui contient un chien inaccessible", async () => {
+    const secondResult = {
+      ...existingResult,
+      id: "result-2",
+      dogId: "dog-2",
+    };
+    const collectiveRun = {
+      ...existingRun,
+      results: [existingResult, secondResult],
+    };
+    const collectiveSession = {
+      ...sessionFixture,
+      runs: [collectiveRun],
+    };
+
+    prismaMock.trainingSession.findUnique.mockResolvedValue(collectiveSession);
+    prismaMock.dog.findMany.mockResolvedValue([{ id: "dog-1" }]);
+    txMock.trainingRun.findMany.mockResolvedValue([collectiveRun]);
+
+    await updateSession(
+      "session-1",
+      { ...sessionInput, runs: [] },
+      "trainer-1",
+      ["TRAINER"]
+    );
+
+    expect(txMock.trainingRun.update).not.toHaveBeenCalled();
+    expect(txMock.trainingAuditLog.create).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          entityId: "run-1",
+          action: "ARCHIVED",
+        }),
+      })
+    );
+  });
+
 });
 
 
